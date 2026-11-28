@@ -1,0 +1,110 @@
+/*
+ * Orphaned Jobs dashboard.
+ *
+ * Everything is scoped under .assured-jobs so it cannot leak into the rest of
+ * the Sidekiq UI. Colours come from Sidekiq 8's CSS variables. Sidekiq 7.3 does
+ * not define them, so the fallbacks are theme-neutral (transparent backgrounds,
+ * mid-grey text and borders) and read correctly in both its light and dark modes.
+ */
+
+.assured-jobs .aj-count {
+  color: var(--color-text-light, #8a8f98);
+  font-size: 0.7em;
+  font-weight: normal;
+  margin-left: 0.4em;
+}
+
+.assured-jobs .aj-note {
+  border-left: 3px solid var(--color-info, #17a2b8);
+  color: var(--color-text-light, #8a8f98);
+  margin: 0 0 1.25rem;
+  padding: 0.25rem 0 0.25rem 0.75rem;
+}
+
+.assured-jobs .aj-note-warning {
+  border-left-color: var(--color-warning, #d39e00);
+}
+
+.assured-jobs .aj-muted {
+  color: var(--color-text-light, #8a8f98);
+}
+
+/* Instance status */
+
+.assured-jobs .aj-instances {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 1.5rem;
+}
+
+.assured-jobs .aj-instance {
+  background: var(--color-elevated, transparent);
+  border: 1px solid var(--color-border, rgba(128, 128, 128, 0.4));
+  border-radius: 4px;
+  flex: 1 1 16rem;
+  max-width: 24rem;
+  padding: 0.6rem 0.8rem;
+}
+
+.assured-jobs .aj-instance-id {
+  font-family: var(--font-mono, monospace);
+  font-weight: 600;
+  margin-left: 0.4em;
+  word-break: break-all;
+}
+
+.assured-jobs .aj-instance-meta {
+  color: var(--color-text-light, #8a8f98);
+  display: block;
+  font-size: 0.85em;
+  margin-top: 0.3rem;
+}
+
+/* Tables */
+
+.assured-jobs td.aj-actions {
+  white-space: nowrap;
+}
+
+.assured-jobs td.aj-actions .btn {
+  font-size: 0.8em;
+  padding: 0.15rem 0.5rem;
+}
+
+.assured-jobs .aj-details th {
+  text-align: left;
+  width: 12rem;
+}
+
+.assured-jobs .aj-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.75rem 0 1.5rem;
+}
+
+.assured-jobs .aj-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0 0 1.25rem;
+}
+
+.assured-jobs pre.aj-code {
+  background: var(--color-elevated, transparent);
+  border: 1px solid var(--color-border, rgba(128, 128, 128, 0.4));
+  border-radius: 4px;
+  color: inherit;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  max-height: 25rem;
+  overflow: auto;
+  padding: 0.75rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.assured-jobs h2 {
+  margin-top: 1.5rem;
+}

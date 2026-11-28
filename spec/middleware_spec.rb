@@ -31,7 +31,7 @@ RSpec.describe Sidekiq::AssuredJobs::Middleware do
         middleware.call(worker, job_data, "default") do
           # During execution, job should be tracked
           redis_sync do |conn|
-            expect(conn.sismember(job_tracking_key, job_data["jid"])).to be true
+            expect(conn.sismember(job_tracking_key, job_data["jid"])).to eq(1)
             expect(conn.exists(job_data_key)).to eq(1)
 
             stored_job = JSON.parse(conn.get(job_data_key))
@@ -50,7 +50,7 @@ RSpec.describe Sidekiq::AssuredJobs::Middleware do
 
         # After execution, job should not be tracked
         redis_sync do |conn|
-          expect(conn.sismember(job_tracking_key, job_data["jid"])).to be false
+          expect(conn.sismember(job_tracking_key, job_data["jid"])).to eq(0)
           expect(conn.exists(job_data_key)).to eq(0)
         end
       end
@@ -67,7 +67,7 @@ RSpec.describe Sidekiq::AssuredJobs::Middleware do
 
         # Job should still be cleaned up
         redis_sync do |conn|
-          expect(conn.sismember(job_tracking_key, job_data["jid"])).to be false
+          expect(conn.sismember(job_tracking_key, job_data["jid"])).to eq(0)
           expect(conn.exists(job_data_key)).to eq(0)
         end
       end
@@ -96,8 +96,8 @@ RSpec.describe Sidekiq::AssuredJobs::Middleware do
         
         # Both jobs should be tracked
         redis_sync do |conn|
-          expect(conn.sismember(job_tracking_key, job_data["jid"])).to be true
-          expect(conn.sismember(job_tracking_key, job_data_2["jid"])).to be true
+          expect(conn.sismember(job_tracking_key, job_data["jid"])).to eq(1)
+          expect(conn.sismember(job_tracking_key, job_data_2["jid"])).to eq(1)
         end
 
         # Wait for jobs to complete
@@ -121,7 +121,7 @@ RSpec.describe Sidekiq::AssuredJobs::Middleware do
           executed = true
           # Job should not be tracked
           redis_sync do |conn|
-            expect(conn.sismember(job_tracking_key, job_data["jid"])).to be false
+            expect(conn.sismember(job_tracking_key, job_data["jid"])).to eq(0)
             expect(conn.exists(job_data_key)).to eq(0)
           end
         end
@@ -130,7 +130,7 @@ RSpec.describe Sidekiq::AssuredJobs::Middleware do
 
         # Still not tracked after execution
         redis_sync do |conn|
-          expect(conn.sismember(job_tracking_key, job_data["jid"])).to be false
+          expect(conn.sismember(job_tracking_key, job_data["jid"])).to eq(0)
           expect(conn.exists(job_data_key)).to eq(0)
         end
       end

@@ -1,10 +1,9 @@
 # frozen_string_literal: true
 
 require "sidekiq"
-require "redis"
+require "json"
 require "logger"
 require "securerandom"
-require "set"
 
 require_relative "sidekiq/assured_jobs/version"
 require_relative "sidekiq/assured_jobs/middleware"
@@ -23,7 +22,15 @@ module Sidekiq
     class Error < StandardError; end
 
     class << self
-      attr_accessor :instance_id, :namespace, :heartbeat_interval, :heartbeat_ttl, :recovery_lock_ttl, :logger, :redis_options, :delayed_recovery_count, :delayed_recovery_interval, :auto_recovery_enabled
+      attr_accessor :instance_id, :namespace, :heartbeat_interval, :heartbeat_ttl, :recovery_lock_ttl, :logger, :delayed_recovery_count, :delayed_recovery_interval, :auto_recovery_enabled
+      attr_reader :redis_options
+
+      # Custom Redis options (same shape as `Sidekiq.configure_server { |c| c.redis = {...} }`).
+      # Leave unset to share Sidekiq's own connection pool.
+      def redis_options=(options)
+        @redis_options = options
+        @redis_pool = nil
+      end
 
       def configure
         yield self if block_given?
@@ -31,17 +38,16 @@ module Sidekiq
         setup_sidekiq_hooks
       end
 
+      # Yields a Sidekiq Redis connection (redis-client based). Sidekiq 7+ no longer
+      # uses the `redis` gem, so commands return redis-client values: integers
+      # instead of booleans, "OK" instead of true.
       def redis(&block)
+        raise ArgumentError, "Sidekiq::AssuredJobs.redis requires a block" unless block
+
         if redis_options
-          # Use custom Redis configuration if provided
-          redis_client = Redis.new(redis_options)
-          if block_given?
-            result = yield redis_client
-            redis_client.close
-            result
-          else
-            redis_client
-          end
+          # Use a dedicated pool built from the custom Redis configuration
+          @redis_pool ||= Sidekiq::RedisConnection.create(redis_options)
+          @redis_pool.with(&block)
         else
           # Use Sidekiq's Redis connection pool
           Sidekiq.redis(&block)
@@ -60,13 +66,15 @@ module Sidekiq
 
       # Clear unique-jobs lock for orphaned jobs to allow immediate re-enqueuing
       def clear_unique_jobs_lock(job_data)
-        return unless job_data['unique_digest']
+        # sidekiq-unique-jobs 7+ stores the digest as `lock_digest`; `unique_digest` is the pre-7 name
+        digest = job_data['lock_digest'] || job_data['unique_digest']
+        return unless digest
 
         begin
           # Check if SidekiqUniqueJobs is available
           if defined?(SidekiqUniqueJobs::Digests)
-            SidekiqUniqueJobs::Digests.del(digest: job_data['unique_digest'])
-            logger.info "AssuredJobs cleared unique-jobs lock for job #{job_data['jid']} with digest #{job_data['unique_digest']}"
+            SidekiqUniqueJobs::Digests.new.delete_by_digest(digest)
+            logger.info "AssuredJobs cleared unique-jobs lock for job #{job_data['jid']} with digest #{digest}"
           else
             logger.debug "AssuredJobs: SidekiqUniqueJobs not available, skipping lock cleanup for job #{job_data['jid']}"
           end
@@ -211,7 +219,8 @@ module Sidekiq
             # Find which instance this job belongs to
             job_keys = scan_keys(conn, namespaced_key("jobs:*"))
             job_keys.each do |job_key|
-              if conn.sismember(job_key, jid)
+              # redis-client returns 1/0 here, and 0 is truthy in Ruby
+              if conn.sismember(job_key, jid) == 1
                 instance_id = job_key.split(":").last
                 job_data['instance_id'] = instance_id
                 job_data['orphaned_at'] = get_instance_last_heartbeat(instance_id, conn)
@@ -229,6 +238,12 @@ module Sidekiq
         return unless defined?(Sidekiq::VERSION)
 
         Sidekiq.configure_server do |config|
+          # This runs on require and again from `configure`; install the hooks once
+          # so a process does not start duplicate heartbeat and recovery threads.
+          next if @sidekiq_hooks_installed
+
+          @sidekiq_hooks_installed = true
+
           config.server_middleware do |chain|
             chain.add AssuredJobs::Middleware
           end
@@ -314,14 +329,8 @@ module Sidekiq
       # Redis::TimeoutError in unrelated web requests. SCAN is incremental and safe.
       def scan_keys(conn, pattern)
         logger.debug "AssuredJobs [REDIS-SCAN] Scanning pattern: '#{pattern}' using SCAN command (cursor loop)"
-        keys = []
-        cursor = 0
-        loop do
-          cursor, batch = conn.scan(cursor, match: pattern, count: 1000)
-          cursor = cursor.to_i
-          keys.concat(batch)
-          break if cursor == 0
-        end
+        # redis-client runs the cursor loop itself and returns an Enumerator of keys
+        keys = conn.scan("MATCH", pattern, "COUNT", 1000).to_a
         # SCAN may return the same key more than once
         keys.uniq!
         logger.debug "AssuredJobs [REDIS-SCAN] Completed SCAN for '#{pattern}' - found #{keys.size} keys"
@@ -348,7 +357,7 @@ module Sidekiq
       def send_heartbeat
         key = namespaced_key("instance:#{instance_id}")
         redis_sync do |conn|
-          conn.setex(key, heartbeat_ttl, Time.now.to_f)
+          conn.set(key, Time.now.to_f.to_s, ex: heartbeat_ttl)
         end
         logger.debug "AssuredJobs heartbeat sent for instance #{instance_id}"
       end

@@ -100,7 +100,8 @@ gem push sidekiq-assured-jobs-1.1.0.gem
 - `lib/sidekiq/assured_jobs/web.rb` - Web interface implementation
 - `web/views/orphaned_jobs.erb` - Main dashboard view
 - `web/views/orphaned_job.erb` - Job detail view
-- `web/assets/orphaned_jobs.css` - Dashboard styling
+- `web/assets/assured_jobs/css/orphaned_jobs.css` - Dashboard styling
+- `web/assets/assured_jobs/js/orphaned_jobs.js` - Dashboard behaviour (bulk buttons, auto-refresh)
 - `spec/web_spec.rb` - Web interface tests
 - `examples/web_demo.rb` - Interactive demo
 - `RELEASE_NOTES.md` - Release announcement

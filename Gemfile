@@ -6,3 +6,6 @@ source "https://rubygems.org"
 gemspec
 
 gem "rake", "~> 13.0"
+
+# CI runs the suite against each supported Sidekiq series, e.g. SIDEKIQ_VERSION="~> 7.3.0"
+gem "sidekiq", ENV["SIDEKIQ_VERSION"] if ENV["SIDEKIQ_VERSION"]

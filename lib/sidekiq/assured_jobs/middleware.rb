@@ -3,6 +3,8 @@
 module Sidekiq
   module AssuredJobs
     class Middleware
+      include Sidekiq::ServerMiddleware
+
       def call(worker, job, queue)
         # Only track jobs that have assured_jobs: true option
         should_track = should_track_job?(worker, job)

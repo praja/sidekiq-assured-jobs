@@ -3,19 +3,23 @@
 
 # Demo script showing the Sidekiq Assured Jobs web interface
 # Run this script and visit http://localhost:4567/orphaned-jobs
+# (needs a Redis at REDIS_URL, default redis://localhost:6379/15)
 
 require 'bundler/setup'
 require 'sidekiq'
 require 'sidekiq/web'
 require_relative '../lib/sidekiq-assured-jobs'
 
-# Configure Redis for demo
+# Configure Redis for demo (test database by default; override with REDIS_URL)
+DEMO_REDIS_URL = ENV.fetch('REDIS_URL', 'redis://localhost:6379/15')
+DEMO_PORT = Integer(ENV.fetch('PORT', '4567'))
+
 Sidekiq.configure_server do |config|
-  config.redis = { url: 'redis://localhost:6379/15' } # Use test database
+  config.redis = { url: DEMO_REDIS_URL }
 end
 
 Sidekiq.configure_client do |config|
-  config.redis = { url: 'redis://localhost:6379/15' } # Use test database
+  config.redis = { url: DEMO_REDIS_URL }
 end
 
 # Configure AssuredJobs for demo
@@ -82,7 +86,7 @@ def create_demo_live_instances
   Sidekiq::AssuredJobs.redis_sync do |conn|
     live_instances.each do |instance_id|
       key = Sidekiq::AssuredJobs.send(:namespaced_key, "instance:#{instance_id}")
-      conn.setex(key, 60, Time.now.to_f)
+      conn.set(key, Time.now.to_f.to_s, ex: 60)
     end
   end
   
@@ -94,7 +98,7 @@ def cleanup_demo_data
   puts "Cleaning up demo data..."
   
   Sidekiq::AssuredJobs.redis_sync do |conn|
-    keys = conn.keys("#{Sidekiq::AssuredJobs.namespace}:*")
+    keys = conn.scan("MATCH", "#{Sidekiq::AssuredJobs.namespace}:*", "COUNT", 1000).to_a
     conn.del(*keys) if keys.any?
   end
   
@@ -111,12 +115,12 @@ puts "\n" + "="*60
 puts "SIDEKIQ ASSURED JOBS WEB DEMO"
 puts "="*60
 puts ""
-puts "Demo server starting at: http://localhost:4567"
+puts "Demo server starting at: http://localhost:#{DEMO_PORT}"
 puts ""
 puts "Available endpoints:"
-puts "  • Main dashboard:     http://localhost:4567/"
-puts "  • Orphaned Jobs:      http://localhost:4567/orphaned-jobs"
-puts "  • Job stats (JSON):   http://localhost:4567/orphaned-jobs/stats"
+puts "  • Main dashboard:     http://localhost:#{DEMO_PORT}/"
+puts "  • Orphaned Jobs:      http://localhost:#{DEMO_PORT}/orphaned-jobs"
+puts "  • Job stats (JSON):   http://localhost:#{DEMO_PORT}/orphaned-jobs/stats"
 puts ""
 puts "Demo features:"
 puts "  • View orphaned jobs from 3 'dead' worker instances"
@@ -139,13 +143,17 @@ end
 
 # Start the web server
 require 'rack'
+require 'rack/session'
+require 'rackup'
+require 'securerandom'
 
 app = Rack::Builder.new do
-  use Rack::ShowExceptions
+  # Sidekiq::Web needs a session (CSRF tokens on Sidekiq 7.3, flash messages on Sidekiq 8)
+  use Rack::Session::Cookie, secret: SecureRandom.hex(32), same_site: true, max_age: 86_400
   run Sidekiq::Web
 end
 
-Rack::Handler::WEBrick.run(app, Port: 4567, Host: '0.0.0.0') do |server|
+Rackup::Handler.get('webrick').run(app, Port: DEMO_PORT, Host: '0.0.0.0') do |_server|
   puts "Demo server started successfully!"
-  puts "Visit http://localhost:4567/orphaned-jobs to see the dashboard"
+  puts "Visit http://localhost:#{DEMO_PORT}/orphaned-jobs to see the dashboard"
 end
