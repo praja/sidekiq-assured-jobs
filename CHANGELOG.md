@@ -5,9 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.0.0] - 2026-11-28
+## [2.0.0.beta] - 2026-11-28
 
-Supports Sidekiq 7.3 and 8.x. Sidekiq 6 users should stay on 1.x. See "Upgrading from 1.x" in the README.
+Prerelease of 2.0.0. Supports Sidekiq 7.3 and 8.x. Sidekiq 6 users should stay on 1.x. See "Upgrading from 1.x" in the README.
+
+Bundler only installs a prerelease when the Gemfile names it: `gem 'sidekiq-assured-jobs', '2.0.0.beta'`.
 
 ### Changed
 - **BREAKING**: requires `sidekiq >= 7.3, < 9` (was `>= 6.0, < 7`) and Ruby 3.2+ (was 2.6+).
