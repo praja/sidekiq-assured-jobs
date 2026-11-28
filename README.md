@@ -101,10 +101,10 @@ graph TB
 
 Sidekiq sets the Redis requirement (Redis 7.2+ for Sidekiq 8). Coming from 1.x? See [Upgrading from 1.x](#upgrading-from-1x).
 
-2.0 is currently a prerelease (`2.0.0.beta`). Bundler skips prereleases unless the Gemfile names one, so ask for it explicitly:
+2.0 is currently a prerelease (`2.0.0.beta1`). Bundler skips prereleases unless the Gemfile names one, so ask for it explicitly:
 
 ```ruby
-gem 'sidekiq-assured-jobs', '2.0.0.beta'
+gem 'sidekiq-assured-jobs', '2.0.0.beta1'
 ```
 
 ## Installation
