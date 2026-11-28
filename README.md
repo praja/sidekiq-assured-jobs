@@ -541,7 +541,7 @@ The suite needs a Redis; it uses `REDIS_URL` (default `redis://localhost:6379/15
 SIDEKIQ_VERSION="~> 7.3.0" bundle update sidekiq && bundle exec rspec
 ```
 
-CI runs the suite on Ruby 3.2, 3.3, 3.4 and 4.0 against Sidekiq 7.3, 8.0 and 8.1.
+CI runs the suite in a single job on Ruby 3.4, against Sidekiq 7.3, 8.0 and 8.1 in turn.
 
 ## Upgrading from 1.x
 

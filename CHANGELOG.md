@@ -30,7 +30,7 @@ Supports Sidekiq 7.3 and 8.x. Sidekiq 6 users should stay on 1.x. See "Upgrading
 - The row and bulk forms are no longer nested (invalid HTML).
 
 ### Added
-- CI workflow running the suite on Ruby 3.2 to 4.0 against Sidekiq 7.3, 8.0 and 8.1.
+- CI workflow running the suite against Sidekiq 7.3, 8.0 and 8.1 (one job, Ruby 3.4).
 - Specs for instance attribution, multi-batch `SCAN`, unique-jobs lock clearing, custom `redis_options`, CSRF-protected dashboard actions and asset delivery.
 
 ## [1.1.1] - 2026-11-11
