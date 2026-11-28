@@ -12,10 +12,13 @@ concurrency:
 
 jobs:
   test:
-    # One job on purpose: Actions bills each job separately, rounded up to a
-    # minute, so the supported Sidekiq series run one after another here.
-    name: Specs (Sidekiq 7.3, 8.0, 8.1)
+    name: Ruby ${{ matrix.ruby }} / Sidekiq ${{ matrix.sidekiq }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: ["3.2", "3.3", "3.4", "4.0"]
+        sidekiq: ["~> 7.3.0", "~> 8.0.0", "~> 8.1.0"]
     services:
       redis:
         # Sidekiq 8 needs Redis 7.2+
@@ -28,20 +31,12 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     env:
+      SIDEKIQ_VERSION: ${{ matrix.sidekiq }}
       REDIS_URL: redis://localhost:6379/15
     steps:
       - uses: actions/checkout@v4
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "3.4"
-      - name: Run specs against each supported Sidekiq series
-        run: |
-          for version in "~> 7.3.0" "~> 8.0.0" "~> 8.1.0"; do
-            echo "::group::Sidekiq $version"
-            export SIDEKIQ_VERSION="$version"
-            rm -f Gemfile.lock
-            bundle install --quiet
-            bundle exec ruby -e 'require "sidekiq"; puts "Testing against Sidekiq #{Sidekiq::VERSION}"'
-            bundle exec rspec
-            echo "::endgroup::"
-          done
+          ruby-version: ${{ matrix.ruby }}
+          bundler-cache: true
+      - run: bundle exec rspec
