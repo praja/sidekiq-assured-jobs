@@ -12,7 +12,7 @@ Gem::Specification.new do |spec|
   spec.description = "Ensures Sidekiq jobs are never lost due to worker crashes or restarts by tracking in-flight jobs and automatically recovering orphaned work"
   spec.homepage = "https://github.com/praja/sidekiq-assured-jobs"
   spec.license = "MIT"
-  spec.required_ruby_version = ">= 2.6.0"
+  spec.required_ruby_version = ">= 3.2.0"
 
   spec.metadata["allowed_push_host"] = "https://rubygems.org"
   spec.metadata["homepage_uri"] = spec.homepage
@@ -28,7 +28,8 @@ Gem::Specification.new do |spec|
     "lib/sidekiq/assured_jobs/web.rb",
     "web/views/orphaned_jobs.erb",
     "web/views/orphaned_job.erb",
-    "web/assets/orphaned_jobs.css",
+    "web/assets/assured_jobs/css/orphaned_jobs.css",
+    "web/assets/assured_jobs/js/orphaned_jobs.js",
     "examples/web_demo.rb",
     "README.md",
     "LICENSE.txt",
@@ -39,12 +40,15 @@ Gem::Specification.new do |spec|
   spec.require_paths = ["lib"]
 
   # Runtime dependencies
-  spec.add_dependency "sidekiq", ">= 6.0", "< 7"
-  spec.add_dependency "redis", "~> 4.0"
+  # Sidekiq 7.3 introduced the web extension API (assets, `Sidekiq::Web.configure`) this gem registers with
+  spec.add_dependency "sidekiq", ">= 7.3", "< 9"
 
   # Development dependencies
   spec.add_development_dependency "rspec", "~> 3.0"
-  spec.add_development_dependency "bundler", "~> 2.0"
   spec.add_development_dependency "rubocop", "~> 1.0"
   spec.add_development_dependency "rack-test", "~> 2.0"
+  # Used by examples/web_demo.rb
+  spec.add_development_dependency "rack-session", ">= 1.0"
+  spec.add_development_dependency "rackup", ">= 2.0"
+  spec.add_development_dependency "webrick", ">= 1.8"
 end

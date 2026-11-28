@@ -3,8 +3,8 @@
 require_relative "../lib/sidekiq-assured-jobs"
 require "rspec"
 
-# Configure test Redis database
-ENV["REDIS_URL"] = "redis://localhost:6379/15"
+# Configure test Redis database (override with REDIS_URL, e.g. in CI)
+ENV["REDIS_URL"] ||= "redis://localhost:6379/15"
 
 RSpec.configure do |config|
   config.expect_with :rspec do |c|
@@ -15,7 +15,7 @@ RSpec.configure do |config|
     # Flush Redis before each test
     begin
       Sidekiq::AssuredJobs.redis_sync { |conn| conn.flushdb }
-    rescue Redis::CannotConnectError
+    rescue RedisClient::CannotConnectError
       # Skip if Redis is not available
     end
 
@@ -25,6 +25,7 @@ RSpec.configure do |config|
     Sidekiq::AssuredJobs.instance_variable_set(:@heartbeat_interval, nil)
     Sidekiq::AssuredJobs.instance_variable_set(:@heartbeat_ttl, nil)
     Sidekiq::AssuredJobs.instance_variable_set(:@recovery_lock_ttl, nil)
+    Sidekiq::AssuredJobs.redis_options = nil
 
     # Reconfigure with test settings
     Sidekiq::AssuredJobs.configure do |config|

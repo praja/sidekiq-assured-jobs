@@ -2,6 +2,6 @@
 
 module Sidekiq
   module AssuredJobs
-    VERSION = "1.1.1"
+    VERSION = "2.0.0.beta1"
   end
 end

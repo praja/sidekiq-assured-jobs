@@ -5,6 +5,36 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0.beta1] - 2026-11-28
+
+Prerelease of 2.0.0. Supports Sidekiq 7.3 and 8.x. Sidekiq 6 users should stay on 1.x. See "Upgrading from 1.x" in the README.
+
+Bundler only installs a prerelease when the Gemfile names it: `gem 'sidekiq-assured-jobs', '2.0.0.beta1'`.
+
+### Changed
+- **BREAKING**: requires `sidekiq >= 7.3, < 9` (was `>= 6.0, < 7`) and Ruby 3.2+ (was 2.6+).
+- **BREAKING**: the `redis` gem is no longer a dependency. Connections come from Sidekiq (redis-client), so commands return integers and `"OK"` instead of booleans.
+- **BREAKING**: `redis_options` now builds a dedicated Sidekiq connection pool instead of opening a new `Redis.new` connection per call, and `Sidekiq::AssuredJobs.redis` requires a block.
+- The web dashboard is rewritten for the Sidekiq 7.3 / 8 extension API: keyword `register`, no `params`, a helpers module, and the script and stylesheet served as assets (`web/assets/assured_jobs/`) instead of inline `<script>`, `<style>` and `on*` attributes, which Sidekiq's Content-Security-Policy blocks.
+- Dashboard markup follows Sidekiq 8's (no Bootstrap) and uses its CSS variables; it still renders on Sidekiq 7.3 in light and dark mode.
+- The heartbeat uses `SET ... EX` instead of the deprecated `SETEX`.
+- The middleware includes `Sidekiq::ServerMiddleware`.
+
+### Fixed
+- **Orphan recovery on Sidekiq 7+**: key lookup called `SCAN` the redis-rb way; redis-client returns an Enumerator, so recovery raised and the error was swallowed. Jobs were never recovered.
+- **Wrong instance for a job on Sidekiq 7+**: `SISMEMBER` returns `0`/`1` with redis-client, and `0` is truthy in Ruby, so a job could be attributed to the first instance scanned and a dashboard retry or delete cleaned the wrong tracking set.
+- **Unique-jobs locks were never cleared**: the lock was looked up under `unique_digest` and removed with `SidekiqUniqueJobs::Digests.del`, neither of which exists in sidekiq-unique-jobs 7+. It now reads `lock_digest` (falling back to `unique_digest`) and calls `Digests.new.delete_by_digest`, so a recovered job is no longer rejected by its own stale lock.
+- Sidekiq 8 job timestamps (epoch milliseconds) are displayed correctly alongside Sidekiq 7's float seconds.
+- `GET /orphaned-jobs/stats` was unreachable because the `/orphaned-jobs/:jid` route matched first.
+- Retrying from the dashboard pushed the display-only fields (`instance_id`, `orphaned_at`, `orphaned_duration`) into the job payload.
+- Job class, arguments and error text are HTML-escaped in the dashboard.
+- Startup hooks are installed once; calling `configure` after requiring the gem no longer starts a second heartbeat and recovery thread.
+- The row and bulk forms are no longer nested (invalid HTML).
+
+### Added
+- CI workflow running the suite on Ruby 3.2 to 4.0 against Sidekiq 7.3, 8.0 and 8.1.
+- Specs for instance attribution, multi-batch `SCAN`, unique-jobs lock clearing, custom `redis_options`, CSRF-protected dashboard actions and asset delivery.
+
 ## [1.1.1] - 2026-11-11
 
 ### Changed

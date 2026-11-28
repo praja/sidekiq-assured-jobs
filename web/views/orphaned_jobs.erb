@@ -1,301 +1,108 @@
-<header class="row">
-  <div class="col-sm-5">
-    <h3>
-      Orphaned Jobs
-      <small class="text-muted"><%= @total_count %></small>
-    </h3>
-  </div>
-  <div class="col-sm-7 text-right">
-    <div class="btn-group" role="group">
-      <button type="button" class="btn btn-primary btn-sm" onclick="refreshData()">
-        ↻ Refresh
-      </button>
-      <button type="button" class="btn btn-warning btn-sm" onclick="bulkRetry()" id="bulk-retry-btn" disabled>
-        ↻ Retry Selected
-      </button>
-      <button type="button" class="btn btn-danger btn-sm" onclick="bulkDelete()" id="bulk-delete-btn" disabled>
-        ✕ Delete Selected
-      </button>
-    </div>
-  </div>
-</header>
+<%= assured_jobs_stylesheet %>
+<section class="assured-jobs" data-auto-refresh="true">
+  <header class="header-container">
+    <h1>Orphaned Jobs <small class="aj-count"><%= @total_count %></small></h1>
+  </header>
 
-<div class="row">
-  <div class="col-sm-12">
-    <div class="alert alert-info">
-      <strong>Orphaned Jobs Monitor:</strong> These jobs were being processed when their worker instances crashed or were terminated.
-      They are automatically recovered during startup, but you can manually retry or remove them here.
-    </div>
-  </div>
-</div>
+  <p class="aj-note">
+    These jobs were being processed when their worker instance crashed or was terminated.
+    They are recovered automatically on startup; you can also retry or remove them here.
+  </p>
 
-<% if @instances.any? %>
-<div class="row mb-3">
-  <div class="col-sm-12">
-    <div class="card">
-      <div class="card-header">
-        <h5 class="card-title mb-0">Instance Status</h5>
-      </div>
-      <div class="card-body">
-        <div class="row">
-          <% @instances.each do |instance_id, info| %>
-          <div class="col-md-4 mb-2">
-            <div class="d-flex align-items-center">
-              <span class="badge badge-<%= info[:status] == 'alive' ? 'success' : 'danger' %> mr-2">
-                <%= info[:status].upcase %>
-              </span>
-              <div>
-                <strong><%= instance_id %></strong><br>
-                <small class="text-muted">
-                  <% if info[:last_heartbeat] %>
-                    Last seen: <%= relative_time(Time.at(info[:last_heartbeat].to_f)) %>
-                  <% else %>
-                    No heartbeat data
-                  <% end %>
-                  <% if info[:orphaned_job_count] && info[:orphaned_job_count] > 0 %>
-                    <br>Orphaned jobs: <%= info[:orphaned_job_count] %>
-                  <% end %>
-                </small>
-              </div>
-            </div>
-          </div>
-          <% end %>
+  <% if @instances.any? %>
+    <h2>Instance Status</h2>
+    <div class="aj-instances">
+      <% @instances.each do |instance_id, info| %>
+        <% alive = info[:status] == 'alive' %>
+        <div class="aj-instance">
+          <span class="label label-<%= alive ? 'success' : 'danger' %>"><%= alive ? 'ALIVE' : 'DEAD' %></span>
+          <span class="aj-instance-id"><%= h instance_id %></span>
+          <span class="aj-instance-meta">
+            <% if info[:last_heartbeat] %>
+              Last seen: <%= relative_time(assured_jobs_time(info[:last_heartbeat])) %>
+            <% else %>
+              No heartbeat data
+            <% end %>
+            <% if info[:orphaned_job_count].to_i > 0 %>
+              &middot; Orphaned jobs: <%= info[:orphaned_job_count] %>
+            <% end %>
+          </span>
         </div>
-      </div>
+      <% end %>
     </div>
-  </div>
-</div>
-<% end %>
+  <% end %>
 
-<div class="row">
-  <div class="col-sm-12">
-    <% if @orphaned_jobs.empty? %>
+  <% if @orphaned_jobs.empty? %>
     <div class="alert alert-success">
-      <h4 class="alert-heading">No Orphaned Jobs!</h4>
-      <p>All tracked jobs are running on live worker instances. This is the ideal state.</p>
+      <strong>No Orphaned Jobs!</strong>
+      All tracked jobs are running on live worker instances.
     </div>
-    <% else %>
-    <form id="bulk-action-form" method="post" action="<%= root_path %>orphaned-jobs/bulk-action">
+  <% else %>
+    <form action="<%= assured_jobs_index_path %>/bulk-action" method="post">
       <%= csrf_tag %>
-      <input type="hidden" name="action" id="bulk-action-type">
-      
-      <div class="table-responsive">
-        <table class="table table-striped table-bordered table-white">
+      <div class="table_container">
+        <table class="table table-striped table-bordered table-hover">
           <thead>
             <tr>
-              <th width="3%">
-                <input type="checkbox" id="select-all" onchange="toggleSelectAll()">
+              <th class="table-checkbox checkbox-column">
+                <label>
+                  <input type="checkbox" class="check_all" aria-label="Select all orphaned jobs">
+                </label>
               </th>
-              <th width="12%">Job ID</th>
-              <th width="15%">Class</th>
-              <th width="20%">Arguments</th>
-              <th width="10%">Queue</th>
-              <th width="12%">Instance</th>
-              <th width="10%">Orphaned</th>
-              <th width="8%">Duration</th>
-              <th width="10%">Actions</th>
+              <th>Job ID</th>
+              <th>Class</th>
+              <th>Arguments</th>
+              <th>Queue</th>
+              <th>Instance</th>
+              <th>Orphaned</th>
+              <th>Duration</th>
+              <th>Actions</th>
             </tr>
           </thead>
           <tbody>
             <% @orphaned_jobs.each do |job| %>
-            <tr>
-              <td>
-                <input type="checkbox" name="jids[]" value="<%= job['jid'] %>" class="job-checkbox" onchange="updateBulkButtons()">
-              </td>
-              <td>
-                <a href="<%= root_path %>orphaned-jobs/<%= job['jid'] %>" class="text-info">
-                  <%= truncate(job['jid'], 12) %>
-                </a>
-              </td>
-              <td>
-                <code><%= job['class'] %></code>
-              </td>
-              <td>
-                <% if job['args'] && job['args'].any? %>
-                  <span class="text-muted" title="<%= job['args'].inspect %>">
-                    <%= truncate(job['args'].inspect, 40) %>
-                  </span>
-                <% else %>
-                  <span class="text-muted">No args</span>
-                <% end %>
-              </td>
-              <td>
-                <span class="badge badge-secondary"><%= job['queue'] %></span>
-              </td>
-              <td>
-                <span class="text-muted"><%= truncate(job['instance_id'], 12) %></span>
-              </td>
-              <td>
-                <% if job['orphaned_at'] %>
-                  <span class="text-muted" title="<%= Time.at(job['orphaned_at'].to_f).strftime('%Y-%m-%d %H:%M:%S %Z') %>">
-                    <%= relative_time(Time.at(job['orphaned_at'].to_f)) %>
-                  </span>
-                <% else %>
-                  <span class="text-muted">Unknown</span>
-                <% end %>
-              </td>
-              <td>
-                <% if job['orphaned_duration'] %>
-                  <span class="badge badge-warning">
-                    <%= distance_of_time_in_words(job['orphaned_duration']) %>
-                  </span>
-                <% else %>
-                  <span class="text-muted">-</span>
-                <% end %>
-              </td>
-              <td>
-                <div class="btn-group btn-group-sm" role="group">
-                  <form method="post" action="<%= root_path %>orphaned-jobs/<%= job['jid'] %>/retry" style="display: inline;">
-                    <%= csrf_tag %>
-                    <button type="submit" class="btn btn-warning btn-sm" title="Retry Job">
-                      Retry
-                    </button>
-                  </form>
-                  <form method="post" action="<%= root_path %>orphaned-jobs/<%= job['jid'] %>/delete" style="display: inline;"
-                        onsubmit="return confirm('Are you sure you want to delete this orphaned job?')">
-                    <%= csrf_tag %>
-                    <button type="submit" class="btn btn-danger btn-sm" title="Delete Job">
-                      Delete
-                    </button>
-                  </form>
-                </div>
-              </td>
-            </tr>
+              <% job_path = "#{assured_jobs_index_path}/#{h job['jid']}" %>
+              <tr>
+                <td class="table-checkbox">
+                  <label>
+                    <input type="checkbox" name="jids[]" value="<%= h job['jid'] %>" class="shift_clickable">
+                  </label>
+                </td>
+                <td>
+                  <a href="<%= job_path %>" title="<%= h job['jid'] %>"><%= h assured_jobs_short(job['jid'], 12) %></a>
+                </td>
+                <td><code><%= h job['class'] %></code></td>
+                <td>
+                  <% if job['args'].is_a?(Array) && job['args'].any? %>
+                    <code><div class="args"><%= display_args(job['args'], 100) %></div></code>
+                  <% else %>
+                    <span class="aj-muted">No args</span>
+                  <% end %>
+                </td>
+                <td><%= h job['queue'] %></td>
+                <td title="<%= h job['instance_id'] %>"><%= h assured_jobs_short(job['instance_id'], 12) %></td>
+                <td>
+                  <% if job['orphaned_at'] %>
+                    <%= relative_time(assured_jobs_time(job['orphaned_at'])) %>
+                  <% else %>
+                    <span class="aj-muted">Unknown</span>
+                  <% end %>
+                </td>
+                <td><%= job['orphaned_duration'] ? assured_jobs_duration(job['orphaned_duration']) : '-' %></td>
+                <td class="aj-actions">
+                  <input class="btn btn-primary" type="submit" name="retry" value="Retry" formaction="<%= job_path %>/retry">
+                  <input class="btn btn-danger" type="submit" name="delete" value="Delete" formaction="<%= job_path %>/delete" data-confirm="Are you sure you want to delete this orphaned job?">
+                </td>
+              </tr>
             <% end %>
           </tbody>
         </table>
       </div>
+      <div class="buttons-row aj-buttons">
+        <input class="btn btn-primary aj-bulk-action" type="submit" name="retry" value="Retry Selected">
+        <input class="btn btn-danger aj-bulk-action" type="submit" name="delete" value="Delete Selected" data-confirm="Delete the selected orphaned jobs? This cannot be undone.">
+      </div>
     </form>
-    <% end %>
-  </div>
-</div>
-
-<script>
-function toggleSelectAll() {
-  const selectAll = document.getElementById('select-all');
-  const checkboxes = document.querySelectorAll('.job-checkbox');
-  
-  checkboxes.forEach(checkbox => {
-    checkbox.checked = selectAll.checked;
-  });
-  
-  updateBulkButtons();
-}
-
-function updateBulkButtons() {
-  const checkedBoxes = document.querySelectorAll('.job-checkbox:checked');
-  const retryBtn = document.getElementById('bulk-retry-btn');
-  const deleteBtn = document.getElementById('bulk-delete-btn');
-  
-  const hasSelection = checkedBoxes.length > 0;
-  retryBtn.disabled = !hasSelection;
-  deleteBtn.disabled = !hasSelection;
-  
-  // Update select-all checkbox state
-  const allCheckboxes = document.querySelectorAll('.job-checkbox');
-  const selectAllCheckbox = document.getElementById('select-all');
-  
-  if (checkedBoxes.length === 0) {
-    selectAllCheckbox.indeterminate = false;
-    selectAllCheckbox.checked = false;
-  } else if (checkedBoxes.length === allCheckboxes.length) {
-    selectAllCheckbox.indeterminate = false;
-    selectAllCheckbox.checked = true;
-  } else {
-    selectAllCheckbox.indeterminate = true;
-  }
-}
-
-function bulkRetry() {
-  const checkedBoxes = document.querySelectorAll('.job-checkbox:checked');
-  if (checkedBoxes.length === 0) return;
-  
-  if (confirm(`Are you sure you want to retry ${checkedBoxes.length} orphaned job(s)?`)) {
-    document.getElementById('bulk-action-type').value = 'retry';
-    document.getElementById('bulk-action-form').submit();
-  }
-}
-
-function bulkDelete() {
-  const checkedBoxes = document.querySelectorAll('.job-checkbox:checked');
-  if (checkedBoxes.length === 0) return;
-  
-  if (confirm(`Are you sure you want to delete ${checkedBoxes.length} orphaned job(s)? This action cannot be undone.`)) {
-    document.getElementById('bulk-action-type').value = 'delete';
-    document.getElementById('bulk-action-form').submit();
-  }
-}
-
-function refreshData() {
-  window.location.reload();
-}
-
-// Auto-refresh every 30 seconds
-setInterval(function() {
-  // Only auto-refresh if no jobs are selected to avoid disrupting user actions
-  const checkedBoxes = document.querySelectorAll('.job-checkbox:checked');
-  if (checkedBoxes.length === 0) {
-    refreshData();
-  }
-}, 30000);
-
-// Initialize bulk button states
-document.addEventListener('DOMContentLoaded', function() {
-  updateBulkButtons();
-});
-</script>
-
-<style>
-.table-white {
-  background-color: white;
-}
-
-.btn-group-sm .btn {
-  padding: 0.25rem 0.5rem;
-  font-size: 0.75rem;
-}
-
-.badge {
-  font-size: 0.75em;
-}
-
-.card {
-  border: 1px solid #dee2e6;
-  border-radius: 0.375rem;
-}
-
-.card-header {
-  background-color: #f8f9fa;
-  border-bottom: 1px solid #dee2e6;
-  padding: 0.75rem 1.25rem;
-}
-
-.alert {
-  border-radius: 0.375rem;
-}
-
-.text-info {
-  color: #17a2b8 !important;
-}
-
-.text-muted {
-  color: #6c757d !important;
-}
-
-.badge-warning {
-  background-color: #ffc107;
-  color: #212529;
-}
-
-.badge-danger {
-  background-color: #dc3545;
-}
-
-.badge-success {
-  background-color: #28a745;
-}
-
-.badge-secondary {
-  background-color: #6c757d;
-}
-</style>
+  <% end %>
+</section>
+<%= script_tag 'assured_jobs/js/orphaned_jobs.js' %>

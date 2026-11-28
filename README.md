@@ -92,6 +92,21 @@ graph TB
     style RL fill:#ffebee
 ```
 
+## Requirements
+
+| sidekiq-assured-jobs | Sidekiq | Ruby |
+|---|---|---|
+| 2.x | 7.3 and 8.x (`>= 7.3, < 9`) | 3.2+ |
+| 1.x | 6.x | 2.6+ |
+
+Sidekiq sets the Redis requirement (Redis 7.2+ for Sidekiq 8). Coming from 1.x? See [Upgrading from 1.x](#upgrading-from-1x).
+
+2.0 is currently a prerelease (`2.0.0.beta1`). Bundler skips prereleases unless the Gemfile names one, so ask for it explicitly:
+
+```ruby
+gem 'sidekiq-assured-jobs', '2.0.0.beta1'
+```
+
 ## Installation
 
 Add this line to your application's Gemfile:
@@ -203,12 +218,14 @@ For each orphaned job, the dashboard displays:
 
 The web interface provides a user-friendly way to monitor your job reliability and take action when needed, complementing the automatic recovery system.
 
+The dashboard's stylesheet and script are served by Sidekiq::Web as static assets, so it works under Sidekiq's Content-Security-Policy without any inline scripts or styles.
+
 ### Demo
 
-To see the web interface in action, run the included demo:
+To see the web interface in action, run the included demo (it needs a Redis at `REDIS_URL`, default `redis://localhost:6379/15`):
 
 ```bash
-ruby examples/web_demo.rb
+bundle exec ruby examples/web_demo.rb
 ```
 
 Then visit `http://localhost:4567/orphaned-jobs` to explore the dashboard with sample orphaned jobs.
@@ -366,7 +383,7 @@ end
 ```
 
 #### Custom Redis Configuration (Advanced)
-For advanced use cases requiring Redis isolation:
+For advanced use cases requiring Redis isolation. `redis_options` takes the same hash as Sidekiq's own `config.redis = {...}` and gets its own connection pool:
 
 ```ruby
 Sidekiq::AssuredJobs.configure do |config|
@@ -394,7 +411,7 @@ class UniquePaymentProcessor
   include Sidekiq::Worker
   include Sidekiq::AssuredJobs::Worker
 
-  sidekiq_options unique: :until_executed
+  sidekiq_options lock: :until_executed
 
   def perform(payment_id)
     # This job will be tracked and can be recovered even with unique constraints
@@ -408,6 +425,8 @@ end
 - **Automatic Detection**: Works seamlessly whether SidekiqUniqueJobs is present or not
 - **Surgical Precision**: Only clears locks for confirmed orphaned jobs
 - **Error Resilience**: Continues operation even if lock clearing fails
+
+Sidekiq 7+ needs sidekiq-unique-jobs 8.x. The lock is found through the job's `lock_digest` (the pre-7 `unique_digest` key is still honoured).
 
 ## Production Deployment
 
@@ -522,16 +541,35 @@ Run the test suite:
 bundle exec rspec
 ```
 
+The suite needs a Redis; it uses `REDIS_URL` (default `redis://localhost:6379/15`) and **flushes that database**. To test against a particular Sidekiq series, set `SIDEKIQ_VERSION` before bundling:
+
+```bash
+SIDEKIQ_VERSION="~> 7.3.0" bundle update sidekiq && bundle exec rspec
+```
+
+CI runs the suite on Ruby 3.2, 3.3, 3.4 and 4.0 against Sidekiq 7.3, 8.0 and 8.1.
+
+## Upgrading from 1.x
+
+2.0 supports Sidekiq 7.3 and 8.x and drops Sidekiq 6. Upgrade it in the same deploy as Sidekiq itself.
+
+- **No API changes for workers**: `include Sidekiq::AssuredJobs::Worker` and `Sidekiq::AssuredJobs.configure` work as before.
+- **Redis keys are unchanged** (`<namespace>:instance:*`, `<namespace>:jobs:*`, `<namespace>:job:*`), so jobs tracked by 1.x are recovered by 2.x.
+- **`redis-namespace`**: Sidekiq 7 no longer supports it. If your Sidekiq 6 Redis config used `namespace:`, this gem's keys were prefixed with it too; rename them along with Sidekiq's own keys when you drop the namespace.
+- **`redis_options`** now builds a Sidekiq connection pool (redis-client) instead of calling `Redis.new`, and `Sidekiq::AssuredJobs.redis` requires a block.
+- **The `redis` gem is no longer a dependency.** Connections yielded by `Sidekiq::AssuredJobs.redis` are redis-client based: commands return integers and `"OK"` rather than booleans.
+- **Dashboard**: bulk actions are submitted by named buttons (`retry` / `delete`); `action=retry|delete` is still accepted.
+
 ## Dependencies
 
 ### Runtime Dependencies
-- `sidekiq` (>= 6.0, < 7)
-- `redis` (~> 4.0)
+- `sidekiq` (>= 7.3, < 9)
 
 ### Development Dependencies
 - `rspec` (~> 3.0)
-- `bundler` (~> 2.0)
 - `rubocop` (~> 1.0)
+- `rack-test` (~> 2.0)
+- `rack-session`, `rackup`, `webrick` (for `examples/web_demo.rb`)
 
 ## Contributing
 

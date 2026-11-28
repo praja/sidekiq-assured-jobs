@@ -63,6 +63,9 @@ RSpec.describe Sidekiq::AssuredJobs do
         # Check that the value is a timestamp
         timestamp = conn.get(heartbeat_key).to_f
         expect(timestamp).to be > (Time.now.to_f - 10)
+
+        # The heartbeat must expire on its own when the instance dies
+        expect(conn.ttl(heartbeat_key)).to be_between(1, described_class.heartbeat_ttl)
       end
     end
 
@@ -114,7 +117,7 @@ RSpec.describe Sidekiq::AssuredJobs do
 
     it "doesn't re-enqueue jobs from live instances" do
       # Create a heartbeat for the "dead" instance to make it live
-      redis_sync { |conn| conn.setex("#{namespace}:instance:#{other_instance_id}", 60, Time.now.to_f) }
+      redis_sync { |conn| conn.set("#{namespace}:instance:#{other_instance_id}", Time.now.to_f.to_s, ex: 60) }
 
       expect(Sidekiq::Client).not_to receive(:push)
 
@@ -152,6 +155,79 @@ RSpec.describe Sidekiq::AssuredJobs do
 
       # Should only push the job once
       expect(call_count).to eq(1)
+    end
+  end
+
+  describe "orphan lookups" do
+    let(:job_data) { { "class" => "TestWorker", "args" => [], "jid" => "jid_on_second", "queue" => "default" } }
+
+    before do
+      redis_sync do |conn|
+        # Two dead instances; the job belongs to the second one
+        conn.sadd("#{namespace}:jobs:dead_first", "some_other_jid")
+        conn.sadd("#{namespace}:jobs:dead_second", job_data["jid"])
+        conn.set("#{namespace}:job:#{job_data['jid']}", job_data.to_json)
+      end
+    end
+
+    it "attributes a job to the instance that was running it" do
+      job = described_class.get_orphaned_job_by_jid(job_data["jid"])
+
+      expect(job["instance_id"]).to eq("dead_second")
+    end
+
+    it "lists orphaned jobs and dead instances" do
+      jobs = described_class.get_orphaned_jobs_info
+      instances = described_class.get_instances_status
+
+      expect(jobs.map { |job| job["jid"] }).to eq([job_data["jid"]])
+      expect(instances.keys).to contain_exactly("dead_first", "dead_second")
+      expect(instances["dead_second"]).to include(status: "dead", orphaned_job_count: 1)
+    end
+
+    it "finds every key when the keyspace is larger than one SCAN batch" do
+      redis_sync do |conn|
+        conn.pipelined do |pipe|
+          1500.times { |i| pipe.set("#{namespace}:instance:bulk_#{i}", "1", ex: 60) }
+        end
+      end
+
+      keys = redis_sync { |conn| described_class.send(:scan_keys, conn, "#{namespace}:instance:*") }
+
+      expect(keys.size).to eq(1500)
+    end
+  end
+
+  describe ".clear_unique_jobs_lock" do
+    let(:digests) { double("digests", delete_by_digest: nil) }
+
+    before do
+      stub_const("SidekiqUniqueJobs::Digests", double("Digests class", new: digests))
+    end
+
+    it "deletes the lock_digest written by sidekiq-unique-jobs 7+" do
+      described_class.clear_unique_jobs_lock("jid" => "abc", "lock_digest" => "uniquejobs:123")
+
+      expect(digests).to have_received(:delete_by_digest).with("uniquejobs:123")
+    end
+
+    it "does nothing for jobs without a lock" do
+      described_class.clear_unique_jobs_lock("jid" => "abc")
+
+      expect(digests).not_to have_received(:delete_by_digest)
+    end
+  end
+
+  describe ".redis" do
+    it "uses a dedicated pool when redis_options is set" do
+      described_class.redis_options = { url: ENV.fetch("REDIS_URL"), size: 1 }
+
+      expect(Sidekiq).not_to receive(:redis)
+      expect(described_class.redis { |conn| conn.ping }).to eq("PONG")
+    end
+
+    it "requires a block" do
+      expect { described_class.redis }.to raise_error(ArgumentError)
     end
   end
 
