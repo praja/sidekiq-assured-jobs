@@ -1,134 +1,46 @@
-# Release Notes - Sidekiq Assured Jobs v1.1.0
+# Release Notes - Sidekiq Assured Jobs v2.0.0
 
-## 🎉 Major Feature Release: Web Dashboard
+Sidekiq Assured Jobs 2.0 runs on **Sidekiq 7.3 and 8.x**. It also fixes three bugs that stopped orphan recovery from working at all on Sidekiq 7+.
 
-We're excited to announce the release of **Sidekiq Assured Jobs v1.1.0**, which introduces a comprehensive web dashboard for monitoring and managing orphaned jobs!
+Still on Sidekiq 6? Stay on 1.x: `gem 'sidekiq-assured-jobs', '~> 1.1'`.
 
-## 🆕 What's New
-
-### 🖥️ Complete Web Interface
-- **New "Orphaned Jobs" tab** in Sidekiq's web interface
-- **Real-time monitoring** of all orphaned jobs with detailed information
-- **Interactive management** with retry, delete, and bulk operations
-- **Instance health monitoring** showing live vs dead worker status
-
-### 📊 Dashboard Features
-- **Job Arguments Display**: See job arguments directly in the main table
-- **Bulk Operations**: Select and manage multiple jobs simultaneously
-- **Auto-refresh**: Dashboard updates every 30 seconds automatically
-- **Responsive Design**: Works perfectly on desktop and mobile devices
-- **Job Details View**: Comprehensive information including errors and metadata
-
-### 🔧 Technical Improvements
-- **Seamless Integration**: Automatically available when Sidekiq::Web is mounted
-- **Unicode Icons**: Better compatibility without FontAwesome dependencies
-- **Comprehensive Tests**: Full test coverage for web functionality
-- **Demo Script**: Interactive demo for exploring features
-
-## 🚀 Getting Started
-
-### Installation
-```ruby
-# Gemfile
-gem 'sidekiq-assured-jobs', '~> 1.1.0'
-```
-
-### Web Interface Setup
-The web interface is automatically available when you mount Sidekiq::Web:
+## Install
 
 ```ruby
-# Rails - config/routes.rb
-require 'sidekiq/web'
-mount Sidekiq::Web => '/sidekiq'
-
-# Standalone - config.ru
-require 'sidekiq/web'
-run Sidekiq::Web
+gem 'sidekiq-assured-jobs', '~> 2.0'
 ```
 
-Then visit `/sidekiq/orphaned-jobs` to access the dashboard.
+Requires Sidekiq `>= 7.3, < 9` and Ruby 3.2+. Upgrade the gem in the same deploy as Sidekiq.
 
-### Try the Demo
-```bash
-ruby examples/web_demo.rb
-# Visit http://localhost:4567/orphaned-jobs
-```
+## Breaking changes
 
-## 📈 Dashboard Overview
+- Requires Sidekiq 7.3+ and Ruby 3.2+ (was Sidekiq 6 and Ruby 2.6+).
+- The `redis` gem is no longer a dependency. Connections come from Sidekiq (redis-client), so commands return integers and `"OK"` instead of booleans.
+- `redis_options` builds a dedicated Sidekiq connection pool instead of calling `Redis.new` on every call.
+- `Sidekiq::AssuredJobs.redis` requires a block.
 
-The new web interface provides:
+Worker code (`include Sidekiq::AssuredJobs::Worker`) and `Sidekiq::AssuredJobs.configure` are unchanged. Redis keys are unchanged, so jobs tracked by 1.x are recovered by 2.x.
 
-1. **Main Dashboard** (`/orphaned-jobs`)
-   - Table view of all orphaned jobs
-   - Job ID, class, arguments, queue, instance, timing info
-   - Individual and bulk action buttons
-   - Instance status cards
+## Fixes that matter on Sidekiq 7+
 
-2. **Job Details** (`/orphaned-jobs/:jid`)
-   - Complete job information and metadata
-   - Error details and stack traces
-   - Raw job payload view
-   - Direct action buttons
+- **Orphaned jobs were never recovered.** Key lookup called `SCAN` the redis-rb way. redis-client returns an Enumerator instead, so recovery raised and the error was swallowed.
+- **Jobs were attributed to the wrong instance.** redis-client returns `0`/`1` for `SISMEMBER`, and `0` is truthy in Ruby. A dashboard retry or delete could clean up the wrong instance's tracking set.
+- **Unique-jobs locks were never cleared.** The gem used APIs that sidekiq-unique-jobs 7+ removed, so a recovered job was rejected by its own stale lock. It now reads `lock_digest` and calls `Digests.new.delete_by_digest`.
 
-3. **Real-time Features**
-   - Auto-refresh every 30 seconds
-   - Live instance status updates
-   - Dynamic job counts and statistics
+## Dashboard
 
-## 🔄 Migration from v1.0.0
+- Rewritten for the Sidekiq 7.3 / 8 web extension API.
+- Script and stylesheet are served as assets, so Sidekiq's Content-Security-Policy no longer blocks them.
+- Uses Sidekiq 8's markup and CSS variables. It renders in light and dark mode on 7.3 and 8.
+- `GET /orphaned-jobs/stats` is reachable again.
+- Retrying a job no longer copies display-only fields into its payload.
+- Job class, arguments and error text are HTML-escaped.
+- Sidekiq 8 timestamps (epoch milliseconds) display correctly.
 
-This is a **minor version update** with **no breaking changes**. Simply update your Gemfile:
+## Other changes
 
-```ruby
-# Before
-gem 'sidekiq-assured-jobs', '~> 1.0.0'
+- The heartbeat uses `SET ... EX` instead of the deprecated `SETEX`.
+- Calling `configure` after requiring the gem no longer starts a second heartbeat and recovery thread.
+- CI runs the suite on Ruby 3.2 to 4.0 against Sidekiq 7.3, 8.0 and 8.1.
 
-# After
-gem 'sidekiq-assured-jobs', '~> 1.1.0'
-```
-
-All existing functionality remains unchanged. The web interface is an **additive feature** that enhances your monitoring capabilities.
-
-## 🎯 Use Cases
-
-The web dashboard is perfect for:
-
-- **Production Monitoring**: Real-time visibility into job reliability
-- **Debugging**: Inspect failed jobs and their error details
-- **Operations**: Manual intervention when automatic recovery isn't sufficient
-- **Maintenance**: Bulk cleanup of old orphaned jobs
-- **Troubleshooting**: Understanding why jobs became orphaned
-
-## 🔗 Links
-
-- **GitHub**: https://github.com/praja/sidekiq-assured-jobs
-- **RubyGems**: https://rubygems.org/gems/sidekiq-assured-jobs
-- **Documentation**: See README.md for complete setup and usage guide
-- **Changelog**: See CHANGELOG.md for detailed changes
-
-## 🙏 Feedback
-
-We'd love to hear your feedback on the new web interface! Please:
-
-- ⭐ Star the repository if you find it useful
-- 🐛 Report any issues on GitHub
-- 💡 Share feature requests and suggestions
-- 📝 Contribute improvements via pull requests
-
-## 📋 Release Checklist
-
-- [x] Version updated to 1.1.0
-- [x] CHANGELOG.md updated with detailed changes
-- [x] All tests passing
-- [x] Gem builds successfully
-- [x] Web interface fully functional
-- [x] Documentation updated
-- [x] Demo script working
-- [x] No breaking changes
-- [x] Backward compatibility maintained
-
----
-
-**Happy monitoring!** 🎉
-
-The Sidekiq Assured Jobs Team
+Full list: [CHANGELOG.md](CHANGELOG.md#200---2026-11-30). Upgrade guide: [README, "Upgrading from 1.x"](README.md#upgrading-from-1x).
