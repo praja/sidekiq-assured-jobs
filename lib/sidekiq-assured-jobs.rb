@@ -95,42 +95,21 @@ module Sidekiq
             # Extract instance IDs from keys
             live_instances = instance_keys.map { |key| key.split(":").last }.to_set
 
-            orphaned_jobs = []
+            recovered = 0
 
             job_keys.each do |job_key|
               instance_id = job_key.split(":").last
-              unless live_instances.include?(instance_id)
-                # Get all job IDs for this dead instance
-                job_ids = conn.smembers(job_key)
+              next if live_instances.include?(instance_id)
 
-                job_ids.each do |jid|
-                  # Get the job payload
-                  job_data_key = namespaced_key("job:#{jid}")
-                  job_payload = conn.get(job_data_key)
-
-                  if job_payload
-                    orphaned_jobs << JSON.parse(job_payload)
-                    # Clean up the job data key
-                    conn.del(job_data_key)
-                  end
-                end
-
-                # Clean up the job tracking key
-                conn.del(job_key)
+              conn.smembers(job_key).each do |jid|
+                recovered += 1 if recover_orphan(conn, job_key, instance_id, jid)
               end
             end
 
-            if orphaned_jobs.any?
-              logger.info "AssuredJobs found #{orphaned_jobs.size} orphaned jobs, re-enqueuing"
-              orphaned_jobs.each do |job_data|
-                # Clear unique-jobs lock before re-enqueuing to avoid lock conflicts
-                clear_unique_jobs_lock(job_data)
-
-                Sidekiq::Client.push(job_data)
-                logger.info "AssuredJobs re-enqueued job #{job_data['jid']} (#{job_data['class']})"
-              end
+            if recovered.positive?
+              logger.info "AssuredJobs re-enqueued #{recovered} orphaned jobs"
             else
-              logger.info "AssuredJobs found no orphaned jobs"
+              logger.info "AssuredJobs re-enqueued no orphaned jobs"
             end
           end
         end
@@ -158,8 +137,7 @@ module Sidekiq
               job_ids = conn.smembers(job_key)
 
               job_ids.each do |jid|
-                job_data_key = namespaced_key("job:#{jid}")
-                job_payload = conn.get(job_data_key)
+                job_payload = orphan_payload(conn, instance_id, jid)
 
                 if job_payload
                   job_data = JSON.parse(job_payload)
@@ -210,23 +188,20 @@ module Sidekiq
 
       def get_orphaned_job_by_jid(jid)
         redis_sync do |conn|
-          job_data_key = namespaced_key("job:#{jid}")
-          job_payload = conn.get(job_data_key)
+          # Find which instance this job belongs to
+          job_key = scan_keys(conn, namespaced_key("jobs:*")).find do |key|
+            # redis-client returns 1/0 here, and 0 is truthy in Ruby
+            conn.sismember(key, jid) == 1
+          end
+          instance_id = job_key&.split(":")&.last
+          job_payload = instance_id ? orphan_payload(conn, instance_id, jid) : conn.get(namespaced_key("job:#{jid}"))
 
           if job_payload
             job_data = JSON.parse(job_payload)
-
-            # Find which instance this job belongs to
-            job_keys = scan_keys(conn, namespaced_key("jobs:*"))
-            job_keys.each do |job_key|
-              # redis-client returns 1/0 here, and 0 is truthy in Ruby
-              if conn.sismember(job_key, jid) == 1
-                instance_id = job_key.split(":").last
-                job_data['instance_id'] = instance_id
-                job_data['orphaned_at'] = get_instance_last_heartbeat(instance_id, conn)
-                job_data['orphaned_duration'] = calculate_orphaned_duration(job_data['orphaned_at'])
-                break
-              end
+            if instance_id
+              job_data['instance_id'] = instance_id
+              job_data['orphaned_at'] = get_instance_last_heartbeat(instance_id, conn)
+              job_data['orphaned_duration'] = calculate_orphaned_duration(job_data['orphaned_at'])
             end
 
             job_data
@@ -311,6 +286,52 @@ module Sidekiq
 
       private
 
+      # Re-enqueues one job of a dead instance. The payload stays in Redis until the
+      # push has succeeded, so a failure or crash part-way leaves the job for the next
+      # pass. A crash between the push and the cleanup runs the job twice: recovery is
+      # at-least-once.
+      #
+      # The payload is first moved to a key only recovery uses. A worker can pick the
+      # job up the moment it is pushed and track it again under `job:<jid>`, and the
+      # cleanup must not delete that new entry.
+      def recover_orphan(conn, job_key, instance_id, jid)
+        payload = orphan_payload(conn, instance_id, jid)
+        unless payload
+          conn.srem(job_key, jid)
+          return false
+        end
+
+        claim_key = recovering_key(instance_id, jid)
+        conn.multi do |multi|
+          multi.set(claim_key, payload)
+          multi.del(namespaced_key("job:#{jid}"))
+        end
+
+        job_data = JSON.parse(payload)
+        # Clear unique-jobs lock before re-enqueuing to avoid lock conflicts
+        clear_unique_jobs_lock(job_data)
+        Sidekiq::Client.push(job_data)
+
+        conn.multi do |multi|
+          multi.srem(job_key, jid)
+          multi.del(claim_key)
+        end
+        logger.info "AssuredJobs re-enqueued job #{jid} (#{job_data['class']})"
+        true
+      rescue => e
+        logger.error "AssuredJobs failed to recover job #{jid}, leaving it for the next pass: #{e.message}"
+        false
+      end
+
+      def recovering_key(instance_id, jid)
+        namespaced_key("recovering:#{instance_id}:#{jid}")
+      end
+
+      # A recovery that did not finish leaves the payload under the recovering key
+      def orphan_payload(conn, instance_id, jid)
+        conn.get(recovering_key(instance_id, jid)) || conn.get(namespaced_key("job:#{jid}"))
+      end
+
       def setup_defaults
         @instance_id ||= ENV.fetch("ASSURED_JOBS_INSTANCE_ID") { SecureRandom.hex(8) }
         @namespace ||= ENV.fetch("ASSURED_JOBS_NS", "sidekiq_assured_jobs")
@@ -320,7 +341,10 @@ module Sidekiq
         @logger ||= Sidekiq.logger
         @delayed_recovery_count ||= ENV.fetch("ASSURED_JOBS_DELAYED_RECOVERY_COUNT", "1").to_i
         @delayed_recovery_interval ||= ENV.fetch("ASSURED_JOBS_DELAYED_RECOVERY_INTERVAL", "300").to_i
-        @auto_recovery_enabled ||= ENV.fetch("ASSURED_JOBS_AUTO_RECOVERY", "true").downcase == "true"
+        # Not ||=, which would turn an explicit false back into the default
+        if @auto_recovery_enabled.nil?
+          @auto_recovery_enabled = ENV.fetch("ASSURED_JOBS_AUTO_RECOVERY", "true").downcase == "true"
+        end
       end
 
       # SCAN-based replacement for KEYS. KEYS is O(N) and blocks the single-threaded
