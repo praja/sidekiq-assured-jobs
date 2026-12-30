@@ -19,6 +19,14 @@ RSpec.describe Sidekiq::AssuredJobs do
       expect(described_class.recovery_lock_ttl).to eq(10)
     end
 
+    it "keeps auto_recovery_enabled off when configured off" do
+      described_class.configure { |c| c.auto_recovery_enabled = false }
+
+      expect(described_class.auto_recovery_enabled).to be(false)
+    ensure
+      described_class.auto_recovery_enabled = true
+    end
+
     it "respects environment variables" do
       # Reset configuration first
       described_class.instance_variable_set(:@namespace, nil)
@@ -125,6 +133,58 @@ RSpec.describe Sidekiq::AssuredJobs do
 
       # Job should still be tracked since instance is alive
       redis_sync { |conn| expect(conn.exists("#{namespace}:jobs:#{other_instance_id}")).to eq(1) }
+    end
+
+    context "when the push fails" do
+      before do
+        calls = 0
+        allow(Sidekiq::Client).to receive(:push) do |job|
+          calls += 1
+          raise RedisClient::ConnectionError, "connection lost" if calls == 1
+
+          pushed << job
+        end
+      end
+
+      let(:pushed) { [] }
+
+      it "keeps the job and recovers it on the next pass" do
+        described_class.reenqueue_orphans!
+        expect(pushed).to be_empty
+        expect(described_class.get_orphaned_jobs_info.map { |job| job["jid"] }).to eq([job_data["jid"]])
+        expect(described_class.get_orphaned_job_by_jid(job_data["jid"])).to include(job_data)
+
+        described_class.reenqueue_orphans!
+        expect(pushed).to eq([job_data])
+        redis_sync { |conn| expect(conn.call("KEYS", "#{namespace}:*")).to be_empty }
+      end
+
+      it "still recovers the other jobs" do
+        other = job_data.merge("jid" => "test_jid_456")
+        redis_sync do |conn|
+          conn.sadd("#{namespace}:jobs:#{other_instance_id}", other["jid"])
+          conn.set("#{namespace}:job:#{other['jid']}", other.to_json)
+        end
+
+        described_class.reenqueue_orphans!
+
+        expect(pushed.size).to eq(1)
+        expect(described_class.get_orphaned_jobs_info.size).to eq(1)
+      end
+    end
+
+    it "leaves the tracking of a job that a live worker picks up as soon as it is pushed" do
+      live_key = "#{namespace}:job:#{job_data['jid']}"
+      allow(Sidekiq::Client).to receive(:push) do |job|
+        redis_sync do |conn|
+          conn.sadd("#{namespace}:jobs:live", job["jid"])
+          conn.set(live_key, job.to_json)
+        end
+      end
+
+      described_class.reenqueue_orphans!
+
+      redis_sync { |conn| expect(conn.exists(live_key)).to eq(1) }
     end
 
     it "uses distributed locking to prevent concurrent recovery" do

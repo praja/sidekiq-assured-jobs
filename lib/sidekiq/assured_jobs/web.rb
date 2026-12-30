@@ -232,6 +232,7 @@ module Sidekiq
               conn.multi do |multi|
                 multi.srem(job_tracking_key, jid)
                 multi.del(job_data_key)
+                multi.del(AssuredJobs.send(:recovering_key, instance_id, jid))
               end
             end
           end

@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **A failed recovery no longer loses the job**: the payload was deleted before the job was pushed, so a Redis error or a crash in between lost it. It is now kept until the push succeeds, and one job that fails no longer stops the rest. A crash right after the push can run a job twice, so tracked jobs should be idempotent.
+- `auto_recovery_enabled = false` in `configure` was ignored and recovery still ran.
+
 ## [2.0.0] - 2026-11-30
 
 Supports Sidekiq 7.3 and 8.x. This is a major release with breaking changes: Sidekiq 6 users should stay on 1.x by pinning `gem 'sidekiq-assured-jobs', '~> 1.1'`. See "Upgrading from 1.x" in the README.

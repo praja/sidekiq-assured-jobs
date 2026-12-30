@@ -15,7 +15,7 @@ Sidekiq Assured Jobs ensures that your critical Sidekiq jobs are never lost due 
 
 ## Key Features
 
-- **🛡️ Job Assurance**: Guarantees that tracked jobs will complete or be automatically retried
+- **🛡️ Job Assurance**: Keeps tracked jobs until they finish or are re-enqueued. Recovery is at-least-once, so make tracked jobs safe to run twice
 - **🔄 Automatic Recovery**: Detects and re-enqueues orphaned jobs from crashed workers
 - **⏰ Delayed Recovery**: Configurable additional recovery passes for enhanced reliability
 - **🖥️ Web Dashboard**: Monitor and manage orphaned jobs through Sidekiq's web interface
